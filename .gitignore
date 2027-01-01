@@ -1,0 +1,24 @@
+# Rust / Cargo
+/target
+**/*.rs.bk
+*.pdb
+rustc-ice-*.txt
+/mutants.out*/
+
+# Trunk build output (adjust if Trunk.toml sets a different dist path)
+/dist/
+
+# Optional frontend tooling (if using Tailwind CLI, npm/pnpm/bun, etc.)
+/node_modules/
+/.cache/
+
+# Local env & secrets
+.env
+.env.*
+!.env.example
+
+# OS / editor clutter (often better in global gitignore, included for convenience)
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
