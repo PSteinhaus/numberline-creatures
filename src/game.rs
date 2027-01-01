@@ -1,7 +1,7 @@
 pub fn rnd() -> f64 { js_sys::Math::random() }
 fn pick(n: i32) -> i32 { (rnd() * n as f64) as i32 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Art { Ei, Zelle, Samen, Keim }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -13,15 +13,24 @@ pub struct Glied { pub typ: Typ, pub seg: u32, pub gelenke: u32, pub laenge: f32
 #[derive(Clone, Copy, PartialEq)]
 pub enum Panzer { Ohne, Schild, Schnecke }
 
+pub fn zufalls_art() -> Art {
+    match pick(4) {
+        0 => Art::Ei,
+        1 => Art::Zelle,
+        2 => Art::Samen,
+        _ => Art::Keim,
+    }
+}
+
 #[derive(Clone)]
 pub struct Wesen {
+    pub auswaehlbar: bool,
     pub art: Art,
-    pub augen: u32,
     pub segmente: u32,
     pub glieder: Vec<Glied>,
     pub panzer: Panzer,
     pub stufe: u32,
-    pub form: u32, // Phytoplankton: 1 Faden, 2 Stern, 3 Fraktal
+    pub form: u32, // Phytoplankton: 0 Einzelzelle, 1–9 verschiedene Kolonieformen
     pub farben: u32,
     pub palette: usize,
     pub seed: f32,
@@ -32,7 +41,7 @@ pub struct Wesen {
 impl Wesen {
     pub fn neu(art: Art) -> Self {
         let i = art as u32 as f64;
-        Wesen { art, augen: 0, segmente: 0, glieder: vec![], panzer: Panzer::Ohne, stufe: 0,
+        Wesen { art, auswaehlbar: true, segmente: 0, glieder: vec![], panzer: Panzer::Ohne, stufe: 0,
             form: 0, farben: 0, palette: pick(4) as usize, seed: rnd() as f32 * 100.0, ketten: vec![],
             x: 0.18 + 0.21 * i, y: 0.25 + 0.5 * rnd(), vx: 0.0, vy: 0.0, winkel: rnd() * 6.28 }
     }
@@ -46,16 +55,50 @@ impl Wesen {
 
     /// Entwicklung passend zu Art und Aufbau; ein sehr guter Treffer schaltet eine Farbe frei.
     pub fn entwickle(&mut self, gut: bool) -> &'static str {
+        web_sys::console::log_1(
+            &format!(
+                "Entwicklung: art={:?}, form={}, stufe={}",
+                self.art, self.form, self.stufe
+            )
+            .into()
+        );
+        
         if gut && self.farben < 3 { self.farben += 1; }
         self.stufe += 1;
         if self.art == Art::Keim {
-            if self.form == 0 { self.form = 1 + pick(3) as u32; return "Der Keim teilt sich."; }
-            return "Neue Zellen wachsen.";
+            if self.form == 0 {
+                self.form = 1 + pick(9) as u32;
+
+                return match self.form {
+                    1 => "Ein Faden entsteht.",
+                    2 => "Eine sternförmige Kolonie entsteht.",
+                    3 => "Erste Verzweigungen wachsen.",
+                    4 => "Ein kleiner Pflanzenbusch entsteht.",
+                    5 => "Die Zellen fächern sich auf.",
+                    6 => "Ein Zellquirl entsteht.",
+                    7 => "Eine Korallenstruktur wächst.",
+                    8 => "Ein erstes Blatt entfaltet sich.",
+                    9 => "Eine neue Zellkolonie entsteht.",
+                    _ => "Der Keim teilt sich.",
+                };
+            }
+
+            return match self.form {
+                1 => "Der Zellfaden wächst weiter.",
+                2 => "Neue Zellen bilden weitere Arme.",
+                3 => "Die Verzweigungen werden dichter.",
+                4 => "Der Pflanzenbusch breitet sich aus.",
+                5 => "Der Fächer entfaltet sich weiter.",
+                6 => "Der Quirl bildet neue Seitenarme.",
+                7 => "Die Koralle verzweigt sich weiter.",
+                8 => "Das Blatt wächst und verbreitert sich.",
+                9 => "Die Zellkolonie breitet sich aus.",
+                _ => "Neue Zellen wachsen.",
+            };
         }
         let n = |w: &Wesen, t: Typ| w.glieder.iter().filter(|g| g.typ == t).count();
         type Regel = (&'static str, fn(&mut Wesen));
         let mut r: Vec<Regel> = vec![];
-        if self.augen < 2 { r.push(("Ein Auge ist entstanden.", |w| w.augen += 1)); }
         match self.art {
             Art::Ei => {
                 if n(self, Typ::Geissel) < 5 { r.push(("Neue Tentakel!", |w| w.glied(Typ::Geissel))); }

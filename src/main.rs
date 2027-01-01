@@ -5,17 +5,39 @@ mod render;
 use game::{Art, Aufgabe, Wesen};
 use leptos::{ev, prelude::*};
 use std::rc::Rc;
+use std::cell::Cell;
 
 #[derive(Clone, Copy)]
 struct Runde { idx: usize, aufgabe: Aufgabe, stamina: f64, tipp: Option<f64>, meldung: &'static str }
 
 fn jetzt() -> f64 { window().performance().unwrap().now() / 1000.0 }
 
-fn schleife(r: Rc<render::Renderer>, wesen: RwSignal<Vec<Wesen>>, runde: RwSignal<Option<Runde>>) {
+fn schleife(
+    r: Rc<render::Renderer>,
+    wesen: RwSignal<Vec<Wesen>>,
+    runde: RwSignal<Option<Runde>>,
+    letzte_erzeugung: Rc<Cell<f64>>,
+) {
     request_animation_frame(move || {
+        let zeit = jetzt();
         let aktiv = runde.with_untracked(|x| x.map(|x| x.idx));
-        wesen.update_untracked(|w| r.draw(w, aktiv, jetzt()));
-        schleife(r, wesen, runde);
+
+        wesen.update_untracked(|w| {
+            let anzahl = w.iter().filter(|x| x.auswaehlbar).count();
+
+            // Niemals ohne auswählbares Wesen bleiben.
+            // Langsam wieder auf vier auswählbare Wesen auffüllen.
+            if anzahl == 0
+                || (anzahl < 4 && zeit - letzte_erzeugung.get() >= 12.0)
+            {
+                w.push(Wesen::neu(game::zufalls_art()));
+                letzte_erzeugung.set(zeit);
+            }
+
+            r.draw(w, aktiv, zeit);
+        });
+
+        schleife(r, wesen, runde, letzte_erzeugung);
     });
 }
 
@@ -41,12 +63,18 @@ fn marke(klasse: &'static str, pos: f64, text: Option<AnyView>) -> impl IntoView
 fn App() -> impl IntoView {
     let wesen = RwSignal::new([Art::Ei, Art::Zelle, Art::Samen, Art::Keim].map(Wesen::neu).to_vec());
     let runde = RwSignal::new(None::<Runde>);
+    let letzte_erzeugung = Rc::new(Cell::new(jetzt()));
     let canvas = NodeRef::<leptos::html::Canvas>::new();
     let strahl = NodeRef::<leptos::html::Div>::new();
 
     Effect::new(move |_| {
         if let Some(c) = canvas.get() {
-            schleife(Rc::new(render::Renderer::new(c)), wesen, runde);
+            schleife(
+                Rc::new(render::Renderer::new(c)),
+                wesen,
+                runde,
+                letzte_erzeugung.clone(),
+            );
         }
     });
 
@@ -56,6 +84,9 @@ fn App() -> impl IntoView {
         let (br, ho) = (c.client_width() as f64, c.client_height() as f64);
         wesen.with_untracked(|w| {
             for (i, x) in w.iter().enumerate() {
+                if !x.auswaehlbar {
+                    continue;
+                }
                 let (px, py, r) = render::lage(x, br, ho);
                 if (e.client_x() as f64 - px).hypot(e.client_y() as f64 - py) < r * 1.8 {
                     runde.set(Some(Runde { idx: i, aufgabe: Aufgabe::neu(x.art), stamina: 100.0,
@@ -72,12 +103,20 @@ fn App() -> impl IntoView {
         let tipp = ((e.client_x() as f64 - box_.left()) / box_.width()).clamp(0.0, 1.0);
         r.tipp = Some(tipp);
         r.stamina = (r.stamina - r.aufgabe.verlust(tipp)).max(0.0);
+        let verlust = r.aufgabe.verlust(tipp);
+
         if r.stamina > 0.0 {
-            let gut = r.aufgabe.verlust(tipp) == 0.0;
-            wesen.update(|w| r.meldung = w[r.idx].entwickle(gut));
+            if verlust <= 20.0 {
+                let gut = verlust == 0.0;
+                wesen.update(|w| r.meldung = w[r.idx].entwickle(gut));
+            } else {
+                r.meldung = "Knapp daneben! Dein Wesen entwickelt sich diesmal nicht.";
+            }
         } else {
-            r.meldung = "Erschöpft! Dein Wesen ruht sich aus.";
+            deaktivieren(wesen, r.idx);
+            r.meldung = "Erschöpft!";
         }
+
         runde.set(Some(r));
     };
 
@@ -100,11 +139,30 @@ fn App() -> impl IntoView {
                         <button on:click=move |_| runde.set(Some(Runde { aufgabe: Aufgabe::neu(a.art),
                             tipp: None, meldung: "Wo liegt diese Zahl?", ..r }))>"Nächste Zahl"</button>
                     })}" "
-                    <button on:click=move |_| runde.set(None)>"Zurück ins Meer"</button>
+                    <button on:click=move |_| {
+                        deaktivieren(wesen, r.idx);
+                        runde.set(None);
+                    }>
+                        "Zurück ins Meer"
+                    </button>
                 </div>
             }
         })}
     }
+}
+
+fn deaktivieren(wesen: RwSignal<Vec<Wesen>>, idx: usize) {
+    wesen.update(|w| {
+        if let Some(x) = w.get_mut(idx) {
+            x.auswaehlbar = false;
+        }
+
+        // Gibt es noch mindestens ein auswählbares Wesen?
+        if !w.iter().any(|x| x.auswaehlbar) {
+            let art = game::zufalls_art();
+            w.push(Wesen::neu(art));
+        }
+    });
 }
 
 fn main() { mount_to_body(App) }

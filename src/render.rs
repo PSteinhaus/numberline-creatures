@@ -1,5 +1,5 @@
 use crate::game::{Art, Wesen};
-use crate::koerper::skelett;
+use crate::koerper::{skelett, MAX};
 use glow::HasContext;
 use wasm_bindgen::JsCast;
 use web_sys::{HtmlCanvasElement, WebGl2RenderingContext};
@@ -47,33 +47,111 @@ fn physik(w: &mut [Wesen], aktiv: Option<usize>, t: f64, dt: f64, br: f64, ho: f
     }
 }
 
-pub struct Renderer { gl: glow::Context, prog: glow::Program, canvas: HtmlCanvasElement, zuletzt: std::cell::Cell<f64> }
+pub struct Renderer {
+    gl: glow::Context,
+    prog: glow::Program,
+    canvas: HtmlCanvasElement,
+    geo: glow::Texture,
+    zuletzt: std::cell::Cell<f64>,
+}
 
 impl Renderer {
     pub fn new(canvas: HtmlCanvasElement) -> Self {
         let ctx = canvas.get_context("webgl2").unwrap().expect("WebGL2 fehlt")
             .dyn_into::<WebGl2RenderingContext>().unwrap();
         let gl = glow::Context::from_webgl2_context(ctx);
-        let prog = unsafe {
-            let prog = gl.create_program().unwrap();
-            for (typ, src) in [(glow::VERTEX_SHADER, include_str!("shader.vert")),
-                               (glow::FRAGMENT_SHADER, include_str!("shader.frag"))] {
-                let s = gl.create_shader(typ).unwrap();
+        let (prog, geo) = unsafe {
+            let prog = gl.create_program().expect("Programm konnte nicht erstellt werden");
+            let mut shader = Vec::new();
+
+            for (typ, src) in [
+                (glow::VERTEX_SHADER, include_str!("shader.vert")),
+                (glow::FRAGMENT_SHADER, include_str!("shader.frag")),
+            ] {
+                let s = gl.create_shader(typ).expect("Shader konnte nicht erstellt werden");
+
                 gl.shader_source(s, src);
                 gl.compile_shader(s);
-                assert!(gl.get_shader_compile_status(s), "{}", gl.get_shader_info_log(s));
+
+                let log = gl.get_shader_info_log(s);
+
+                web_sys::console::log_1(
+                    &format!("Shader {}:\n{}", typ, log).into()
+                );
+
+                if !gl.get_shader_compile_status(s) {
+                    panic!("Shader-Kompilierung fehlgeschlagen: {}", log);
+                }
+
                 gl.attach_shader(prog, s);
+                shader.push(s);
             }
+
             gl.link_program(prog);
-            assert!(gl.get_program_link_status(prog), "{}", gl.get_program_info_log(prog));
+
+            let log = gl.get_program_info_log(prog);
+
+            web_sys::console::log_1(
+                &format!("Programm-Link:\n{}", log).into()
+            );
+
+            if !gl.get_program_link_status(prog) {
+                panic!("Programm-Link fehlgeschlagen: {}", log);
+            }
+
+            for s in shader {
+                gl.delete_shader(s);
+            }
             let vao = gl.create_vertex_array().unwrap();
             gl.bind_vertex_array(Some(vao));
             gl.use_program(Some(prog));
             gl.enable(glow::BLEND);
             gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
-            prog
+
+            let geo = gl.create_texture()
+                .unwrap_or_else(|_| panic!("WebGL: Geometrie-Textur konnte nicht erstellt werden"));
+
+            gl.active_texture(glow::TEXTURE0);
+            gl.bind_texture(glow::TEXTURE_2D, Some(geo));
+
+            gl.tex_parameter_i32(
+                glow::TEXTURE_2D,
+                glow::TEXTURE_MIN_FILTER,
+                glow::NEAREST as i32,
+            );
+
+            gl.tex_parameter_i32(
+                glow::TEXTURE_2D,
+                glow::TEXTURE_MAG_FILTER,
+                glow::NEAREST as i32,
+            );
+
+            gl.tex_parameter_i32(
+                glow::TEXTURE_2D,
+                glow::TEXTURE_WRAP_S,
+                glow::CLAMP_TO_EDGE as i32,
+            );
+
+            gl.tex_parameter_i32(
+                glow::TEXTURE_2D,
+                glow::TEXTURE_WRAP_T,
+                glow::CLAMP_TO_EDGE as i32,
+            );
+
+            gl.uniform_1_i32(
+                gl.get_uniform_location(prog, "u_geo").as_ref(),
+                0,
+            );
+
+            (prog, geo)
         };
-        Renderer { gl, prog, canvas, zuletzt: Default::default() }
+        Renderer {
+            gl,
+            prog,
+            canvas,
+            geo,
+            zuletzt: Default::default(),
+        }
     }
 
     pub fn draw(&self, wesen: &mut [Wesen], aktiv: Option<usize>, t: f64) {
@@ -105,10 +183,39 @@ impl Renderer {
                     (x, y) = (br * 0.5, ho * 0.34);
                     einheit = (br.min(ho) * 0.25 / s.weite as f64).min(br.min(ho) * 0.07);
                 }
-                let v4 = |n: &str, d: &[f32]| gl.uniform_4_f32_slice(loc(n).as_ref(), d);
-                v4("u_seg", &s.seg);
-                v4("u_rad", &s.rad);
-                v4("u_col", &s.col);
+                // Geometrie in eine zusammenhängende Textur packen.
+                // Pro Element: seg, rad, col = drei RGBA-Texel.
+                let mut daten = Vec::<f32>::with_capacity(s.n * 12);
+
+                for i in 0..s.n {
+                    let k = i * 4;
+
+                    daten.extend_from_slice(&s.seg[k..k + 4]);
+                    daten.extend_from_slice(&s.rad[k..k + 4]);
+                    daten.extend_from_slice(&s.col[k..k + 4]);
+                }
+
+                // Float-Daten als Bytes an WebGL übergeben.
+                let bytes = std::slice::from_raw_parts(
+                    daten.as_ptr() as *const u8,
+                    daten.len() * std::mem::size_of::<f32>(),
+                );
+
+                gl.active_texture(glow::TEXTURE0);
+                gl.bind_texture(glow::TEXTURE_2D, Some(self.geo));
+
+                gl.tex_image_2d(
+                    glow::TEXTURE_2D,
+                    0,
+                    glow::RGBA32F as i32,
+                    3,
+                    s.n as i32,
+                    0,
+                    glow::RGBA,
+                    glow::FLOAT,
+                    glow::PixelUnpackData::Slice(Some(bytes)),
+                );
+
                 int("u_n", s.n as i32);
                 gl.uniform_2_f32(loc("u_center").as_ref(), (x * dpr) as f32, (y * dpr) as f32);
                 f("u_half", (einheit * s.weite as f64 * dpr) as f32);
