@@ -174,6 +174,7 @@ fn stiel(s: &mut Skelett, a: P, b: P, g: f64, c: F) {
     s.linie(a, b, g * 0.18, g * 0.12, c);
 }
 
+
 /// Eine wachsende, asymmetrisch verzweigte Pflanzenstruktur.
 fn ast(
     w: &Wesen,
@@ -191,14 +192,29 @@ fn ast(
 
     let schwung = (t * 0.45 + tiefe as f64 * 1.7).sin() * 0.08;
     let a = winkel + schwung;
+
+    // Äste werden mit der Zellgröße länger.
     let p = weiter(von, a, g * 2.5 * s.r);
 
     stiel(s, von, p, g, farbe(w, 2));
     zelle(w, s, p, g);
 
     if tiefe > 1 {
-        ast(w, s, t, p, a - spreizung, tiefe - 1, g * 0.76, spreizung * 0.94);
-        ast(w, s, t, p, a + spreizung * 0.85, tiefe - 1, g * 0.72, spreizung * 1.04);
+        ast(
+            w, s, t, p,
+            a - spreizung,
+            tiefe - 1,
+            g * 0.76,
+            spreizung * 0.94,
+        );
+
+        ast(
+            w, s, t, p,
+            a + spreizung * 0.85,
+            tiefe - 1,
+            g * 0.72,
+            spreizung * 1.04,
+        );
     }
 }
 
@@ -210,6 +226,7 @@ fn pflanzen_arm(
     winkel: f64,
     laenge: u32,
     g: f64,
+    streckung: f64,
     t: f64,
 ) -> Vec<P> {
     let mut punkte = vec![von];
@@ -221,9 +238,12 @@ fn pflanzen_arm(
         }
 
         let schwung = (t * 0.5 + j as f64 * 0.8).sin() * 0.07;
-        let q = weiter(p, winkel + schwung, 1.0 * s.r);
+
+        // Jeder Entwicklungsfortschritt verlängert die Zellabstände.
+        let q = weiter(p, winkel + schwung, streckung * s.r);
 
         stiel(s, p, q, g, farbe(w, 2));
+
         let groesse = g * (1.0 - 0.12 * j as f64 / laenge.max(1) as f64);
         zelle(w, s, q, groesse);
 
@@ -234,61 +254,79 @@ fn pflanzen_arm(
     punkte
 }
 
+
 fn pflanze(w: &mut Wesen, t: f64, s: &mut Skelett) {
     let kopf = s.kopf;
     let r = s.r;
     let dreh = w.winkel;
-    let stufe = w.stufe.min(12);
 
-    // Mit jeder Entwicklungsstufe wächst die Pflanze sichtbar.
-    let zweige = (2 + stufe / 2).min(7);
-    let laenge = (2 + stufe / 3).min(5);
-    let tiefe = (1 + stufe / 3).min(4);
+    let stufe = w.stufe.min(20) as f64;
+    let stufe_ganz = stufe as u32;
+
+    // Kontinuierliches Wachstum bei jeder Entwicklungsstufe.
+    let wachstum = 1.0 + stufe * 0.045;
+    let zellwachstum = 1.0 + stufe * 0.018;
+    let streckung = 1.0 + stufe * 0.035;
+
+    // Verzweigungen entwickeln sich zusätzlich schrittweise.
+    let tiefe = (1 + (stufe_ganz / 4)).min(3);
+    let spreizung = 0.62 + stufe * 0.012;
+
+    let laenge = (2.0 + stufe * 0.12).min(4.0).ceil() as u32;
 
     match w.form {
         // 0: Einzelzelle
         0 => {
-            zelle(w, s, kopf, 0.8);
+            zelle(w, s, kopf, 0.8 * zellwachstum);
         }
 
         // 1: Fadenkolonie
         1 => {
-            let n = (stufe + 2).min(18) as usize;
+            let n = (stufe_ganz + 2).min(18) as usize;
+
             let k = s.kette(
                 w,
                 kopf,
                 n,
-                0.72,
+                0.72 * streckung,
                 0.02,
                 |i| dreh + (t * 0.8 + i as f64 * 0.6).sin() * 0.5,
             );
 
             for i in 0..k.len() {
                 if i > 0 {
-                    stiel(s, k[i - 1], k[i], 0.36, farbe(w, 2));
+                    stiel(s, k[i - 1], k[i], 0.36 * zellwachstum, farbe(w, 2));
                 }
-                zelle(w, s, k[i], 0.36);
+
+                zelle(w, s, k[i], 0.36 * zellwachstum);
             }
         }
 
         // 2: Sternförmige Kolonie
         2 => {
-            zelle(w, s, kopf, 0.55);
+            zelle(w, s, kopf, 0.55 * zellwachstum);
 
-            let arme = (3 + stufe).min(10);
+            let arme = (3 + stufe_ganz).min(10);
+
             for i in 0..arme {
                 let a = dreh + i as f64 * 6.283 / arme as f64;
+
                 let punkte = pflanzen_arm(
-                    w, s, kopf, a, laenge, 0.30, t,
+                    w, s, kopf, a,
+                    laenge,
+                    0.30 * zellwachstum,
+                    streckung,
+                    t,
                 );
 
-                // Kleine seitliche Tochterzellen
                 for (j, p) in punkte.iter().enumerate().skip(1) {
                     if j % 2 == 0 {
                         let seite = if j % 4 == 0 { 1.0 } else { -1.0 };
-                        let q = weiter(*p, a + seite * 1.1, 0.55 * r);
-                        stiel(s, *p, q, 0.18, farbe(w, 2));
-                        zelle(w, s, q, 0.19);
+
+                        let q = weiter(*p, a + seite * 1.1, 0.55 * r * streckung);
+
+                        stiel(s, *p, q, 0.18 * zellwachstum, farbe(w, 2));
+                        zelle(w, s, q, 0.19 * zellwachstum);
                     }
                 }
             }
@@ -296,7 +334,7 @@ fn pflanze(w: &mut Wesen, t: f64, s: &mut Skelett) {
 
         // 3: Klassische Korallenform
         3 => {
-            zelle(w, s, kopf, 0.5);
+            zelle(w, s, kopf, 0.5 * zellwachstum);
 
             for i in 0..3 {
                 ast(
@@ -306,34 +344,47 @@ fn pflanze(w: &mut Wesen, t: f64, s: &mut Skelett) {
                     kopf,
                     dreh + i as f64 * 2.094,
                     tiefe,
-                    0.38,
-                    0.62,
+                    0.38 * wachstum,
+                    spreizung,
                 );
             }
         }
 
         // 4: Busch – dichtes, kompaktes Wachstum
         4 => {
-            zelle(w, s, kopf, 0.58);
+            zelle(w, s, kopf, 0.58 * zellwachstum);
 
-            let arme = (3 + stufe / 2).min(8);
+            let arme = (3 + stufe_ganz / 2).min(8);
+
             for i in 0..arme {
                 let a = dreh + i as f64 * 6.283 / arme as f64;
-                ast(w, s, t, kopf, a, tiefe, 0.34, 0.72);
+
+                ast(
+                    w,
+                    s,
+                    t,
+                    kopf,
+                    a,
+                    tiefe,
+                    0.34 * wachstum,
+                    spreizung * 1.15,
+                );
             }
         }
 
         // 5: Fächer – weit aufgefächerte Äste
         5 => {
-            zelle(w, s, kopf, 0.55);
+            zelle(w, s, kopf, 0.55 * zellwachstum);
 
-            let anzahl = (3 + stufe).min(11);
+            let anzahl = (3 + stufe_ganz).min(11);
+
             for i in 0..anzahl {
                 let faktor = if anzahl > 1 {
                     i as f64 / (anzahl - 1) as f64
                 } else {
                     0.5
                 };
+
                 let a = dreh - 1.15 + faktor * 2.3;
 
                 ast(
@@ -343,38 +394,51 @@ fn pflanze(w: &mut Wesen, t: f64, s: &mut Skelett) {
                     kopf,
                     a,
                     tiefe,
-                    0.32,
-                    0.48,
+                    0.32 * wachstum,
+                    spreizung * 0.8,
                 );
             }
         }
 
         // 6: Quirl – radiale Arme mit Seitenzweigen
         6 => {
-            zelle(w, s, kopf, 0.55);
+            zelle(w, s, kopf, 0.55 * zellwachstum);
 
-            let arme = (4 + stufe / 2).min(10);
+            let arme = (4 + stufe_ganz / 2).min(10);
+
             for i in 0..arme {
                 let a = dreh + i as f64 * 6.283 / arme as f64;
+
                 let punkte = pflanzen_arm(
-                    w, s, kopf, a, laenge, 0.29, t,
+                    w, s, kopf, a,
+                    laenge,
+                    0.29 * zellwachstum,
+                    streckung,
+                    t,
                 );
 
                 for (j, p) in punkte.iter().enumerate().skip(1) {
                     let seite = if j % 2 == 0 { 1.0 } else { -1.0 };
-                    let q = weiter(*p, a + seite * 1.35, 0.65 * r);
-                    stiel(s, *p, q, 0.17, farbe(w, 2));
-                    zelle(w, s, q, 0.20);
+
+                    let q = weiter(
+                        *p,
+                        a + seite * 1.35,
+                        0.65 * r * streckung,
+                    );
+
+                    stiel(s, *p, q, 0.17 * zellwachstum, farbe(w, 2));
+                    zelle(w, s, q, 0.20 * zellwachstum);
                 }
             }
         }
 
         // 7: Koralle – unregelmäßige, asymmetrische Verzweigung
         7 => {
-            zelle(w, s, kopf, 0.6);
+            zelle(w, s, kopf, 0.6 * zellwachstum);
 
             for i in 0..3 {
-                let a = dreh + i as f64 * 2.094
+                let a = dreh
+                    + i as f64 * 2.094
                     + (i as f64 * 1.7).sin() * 0.3;
 
                 ast(
@@ -383,55 +447,76 @@ fn pflanze(w: &mut Wesen, t: f64, s: &mut Skelett) {
                     t + i as f64 * 1.3,
                     kopf,
                     a,
-                    tiefe + 1,
-                    0.38,
-                    0.85 + i as f64 * 0.12,
+                    (tiefe + 1).min(4),
+                    0.38 * wachstum,
+                    spreizung * (1.2 + i as f64 * 0.08),
                 );
             }
         }
 
         // 8: Blatt – zentrale Achse mit seitlichen Zellen
         8 => {
-            zelle(w, s, kopf, 0.5);
+            zelle(w, s, kopf, 0.5 * zellwachstum);
 
             let punkte = pflanzen_arm(
-                w, s, kopf, dreh, (3 + stufe / 2).min(8), 0.32, t,
+                w,
+                s,
+                kopf,
+                dreh,
+                (3 + stufe_ganz / 2).min(8),
+                0.32 * zellwachstum,
+                streckung,
+                t,
             );
 
             for (j, p) in punkte.iter().enumerate().skip(1) {
-                let breite = (0.45 + j as f64 * 0.12) * r;
+                let breite = (0.45 + j as f64 * 0.12) * r * streckung;
+
                 for seite in [-1.0, 1.0] {
                     let a = dreh + seite * 1.15;
                     let q = weiter(*p, a, breite);
-                    stiel(s, *p, q, 0.18, farbe(w, 2));
-                    zelle(w, s, q, 0.24);
+
+                    stiel(s, *p, q, 0.18 * zellwachstum, farbe(w, 2));
+                    zelle(w, s, q, 0.24 * zellwachstum);
                 }
             }
         }
 
         // 9: Kettenkolonie – mehrere verbundene Zellgruppen
         9 => {
-            zelle(w, s, kopf, 0.55);
+            zelle(w, s, kopf, 0.55 * zellwachstum);
 
-            let gruppen = (3 + stufe / 2).min(8);
+            let gruppen = (3 + stufe_ganz / 2).min(8);
+
             for i in 0..gruppen {
                 let a = dreh + i as f64 * 6.283 / gruppen as f64;
-                let mitte = weiter(kopf, a, (1.2 + stufe as f64 * 0.12) * r);
 
-                stiel(s, kopf, mitte, 0.3, farbe(w, 2));
-                zelle(w, s, mitte, 0.42);
+                let mitte = weiter(
+                    kopf,
+                    a,
+                    (1.2 + stufe * 0.06) * r * streckung,
+                );
+
+                stiel(s, kopf, mitte, 0.3 * zellwachstum, farbe(w, 2));
+                zelle(w, s, mitte, 0.42 * zellwachstum);
 
                 for j in 0..3 {
                     let seite = j as f64 * 2.094;
-                    let q = weiter(mitte, a + seite, 0.55 * r);
-                    stiel(s, mitte, q, 0.17, farbe(w, 2));
-                    zelle(w, s, q, 0.22);
+
+                    let q = weiter(
+                        mitte,
+                        a + seite,
+                        0.55 * r * streckung,
+                    );
+
+                    stiel(s, mitte, q, 0.17 * zellwachstum, farbe(w, 2));
+                    zelle(w, s, q, 0.22 * zellwachstum);
                 }
             }
         }
 
         _ => {
-            zelle(w, s, kopf, 0.8);
+            zelle(w, s, kopf, 0.8 * zellwachstum);
         }
     }
 }
