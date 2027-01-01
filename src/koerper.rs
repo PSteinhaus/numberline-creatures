@@ -1,6 +1,8 @@
 //! Skelett aus Ringen und Linien. Ketten ziehen nach (Längenbedingung plus schwache Ruhelage).
 use crate::game::{Art, Panzer, Typ, Wesen};
 
+pub mod formen;
+
 pub const MAX: usize = 256;
 type P = (f64, f64);
 type F = [f32; 4];
@@ -85,6 +87,10 @@ pub fn skelett(w: &mut Wesen, t: f64, kopf: P, r: f64) -> Skelett {
 
         return s;
     }
+    if matches!(w.art, Art::Ei | Art::Samen) {
+        formen::zeichne(w, t, &mut s);
+        return s;
+    }
     let (c1, c2, c3) = (farbe(w, 1), farbe(w, 2), farbe(w, 3));
     let vorn = w.winkel;
     let hinten = vorn + std::f64::consts::PI;
@@ -149,10 +155,6 @@ pub fn skelett(w: &mut Wesen, t: f64, kopf: P, r: f64) -> Skelett {
                 s.linie(bogen(i), bogen(i + 1), dick(i), dick(i + 1), c2);
             }
         }
-        Panzer::Schnecke => for i in 0..6 {
-            let i = i as f64;
-            s.ring(weiter(kopf, hinten + 0.5 + i * 0.8, (0.75 - i * 0.1) * r), 0.8 - i * 0.11, 0.07, c2);
-        },
         Panzer::Ohne => {}
     }
     s

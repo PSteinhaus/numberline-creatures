@@ -2,7 +2,12 @@ pub fn rnd() -> f64 { js_sys::Math::random() }
 fn pick(n: i32) -> i32 { (rnd() * n as f64) as i32 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Art { Ei, Zelle, Samen, Keim }
+pub enum Art {
+    Ei,     // Quallen
+    Zelle,  // schlangenartig / vielseitiger
+    Samen,  // Nautilus
+    Keim    // Pflanzen
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Typ { Bein, Flosse, Fuehler, Geissel }
@@ -11,7 +16,7 @@ pub enum Typ { Bein, Flosse, Fuehler, Geissel }
 pub struct Glied { pub typ: Typ, pub seg: u32, pub gelenke: u32, pub laenge: f32, pub phase: f32 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum Panzer { Ohne, Schild, Schnecke }
+pub enum Panzer { Ohne, Schild }
 
 pub fn zufalls_art() -> Art {
     match pick(4) {
@@ -24,6 +29,7 @@ pub fn zufalls_art() -> Art {
 
 #[derive(Clone)]
 pub struct Wesen {
+    pub ausbau: [u32; 4],
     pub auswaehlbar: bool,
     pub art: Art,
     pub segmente: u32,
@@ -41,8 +47,8 @@ pub struct Wesen {
 impl Wesen {
     pub fn neu(art: Art) -> Self {
         let i = art as u32 as f64;
-        Wesen { art, auswaehlbar: true, segmente: 0, glieder: vec![], panzer: Panzer::Ohne, stufe: 0,
-            form: 0, farben: 0, palette: pick(4) as usize, seed: rnd() as f32 * 100.0, ketten: vec![],
+        Wesen { ausbau: [0; 4], art, auswaehlbar: true, segmente: 0, glieder: vec![], panzer: Panzer::Ohne, stufe: 0,
+            form: if art == Art::Ei { pick(6) as u32 } else { 0 }, farben: 0, palette: pick(4) as usize, seed: rnd() as f32 * 100.0, ketten: vec![],
             x: 0.18 + 0.21 * i, y: 0.25 + 0.5 * rnd(), vx: 0.0, vy: 0.0, winkel: rnd() * 6.28 }
     }
 
@@ -96,30 +102,21 @@ impl Wesen {
                 _ => "Neue Zellen wachsen.",
             };
         }
+        if self.art != Art::Zelle {
+            return crate::koerper::formen::entwickle(self);
+        }
         let n = |w: &Wesen, t: Typ| w.glieder.iter().filter(|g| g.typ == t).count();
         type Regel = (&'static str, fn(&mut Wesen));
         let mut r: Vec<Regel> = vec![];
-        match self.art {
-            Art::Ei => {
-                if n(self, Typ::Geissel) < 5 { r.push(("Neue Tentakel!", |w| w.glied(Typ::Geissel))); }
-                if n(self, Typ::Flosse) < 2 { r.push(("Segellappen!", |w| w.glied(Typ::Flosse))); }
-            }
-            _ => {
-                if self.segmente < 14 {
-                    // doppelt in der Auswahl, damit Schlangenwesen häufiger werden
-                    for _ in 0..2 { r.push(("Der Körper wächst.", |w| w.segmente = (w.segmente + 2).min(14))); }
-                }
-                if n(self, Typ::Fuehler) < 2 { r.push(("Fühler tasten umher.", |w| w.glied(Typ::Fuehler))); }
-                if n(self, Typ::Geissel) < 2 { r.push(("Eine Geißel!", |w| w.glied(Typ::Geissel))); }
-                if n(self, Typ::Flosse) < 3 { r.push(("Flossen wachsen.", |w| w.glied(Typ::Flosse))); }
-                if self.art == Art::Zelle && n(self, Typ::Bein) < 5 {
-                    r.push(("Gegliederte Beine!", |w| w.glied(Typ::Bein)));
-                }
-                if self.panzer == Panzer::Ohne && self.stufe > 2 {
-                    r.push(if self.art == Art::Samen { ("Ein Schneckenhaus!", |w: &mut Wesen| w.panzer = Panzer::Schnecke) }
-                           else { ("Ein kleiner Panzer!", |w: &mut Wesen| w.panzer = Panzer::Schild) });
-                }
-            }
+        if self.segmente < 14 {
+            for _ in 0..2 { r.push(("Der Körper wächst.", |w| w.segmente = (w.segmente + 2).min(14))); }
+        }
+        if n(self, Typ::Fuehler) < 2 { r.push(("Fühler tasten umher.", |w| w.glied(Typ::Fuehler))); }
+        if n(self, Typ::Geissel) < 2 { r.push(("Eine Geißel!", |w| w.glied(Typ::Geissel))); }
+        if n(self, Typ::Flosse) < 3 { r.push(("Flossen wachsen.", |w| w.glied(Typ::Flosse))); }
+        if n(self, Typ::Bein) < 5 { r.push(("Gegliederte Beine!", |w| w.glied(Typ::Bein))); }
+        if self.panzer == Panzer::Ohne && self.stufe > 2 {
+            r.push(("Ein kleiner Panzer!", |w| w.panzer = Panzer::Schild));
         }
         if r.is_empty() { return "Es ist gewachsen."; }
         let (text, f) = r[pick(r.len() as i32) as usize];

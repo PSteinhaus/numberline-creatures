@@ -96,27 +96,42 @@ fn App() -> impl IntoView {
         });
     };
 
-    let setzen = move |e: ev::PointerEvent| {
-        let (Some(mut r), Some(el)) = (runde.get_untracked(), strahl.get_untracked()) else { return };
-        if r.tipp.is_some() { return; }
-        let box_ = el.get_bounding_client_rect();
-        let tipp = ((e.client_x() as f64 - box_.left()) / box_.width()).clamp(0.0, 1.0);
-        r.tipp = Some(tipp);
-        r.stamina = (r.stamina - r.aufgabe.verlust(tipp)).max(0.0);
-        let verlust = r.aufgabe.verlust(tipp);
+    let zug = RwSignal::new(None::<f64>); // Markierung, solange gedrückt
 
-        if r.stamina > 0.0 {
-            if verlust <= 20.0 {
-                let gut = verlust == 0.0;
-                wesen.update(|w| r.meldung = w[r.idx].entwickle(gut));
-            } else {
-                r.meldung = "Knapp daneben! Dein Wesen entwickelt sich diesmal nicht.";
-            }
-        } else {
+    let wert = move |e: &ev::PointerEvent| strahl.get_untracked().map(|el| {
+        let b = el.get_bounding_client_rect();
+        ((e.client_x() as f64 - b.left()) / b.width()).clamp(0.0, 1.0)
+    });
+
+    let druecken = move |e: ev::PointerEvent| {
+        if !e.is_primary() || e.button() != 0 { return; }
+        let (Some(r), Some(el)) = (runde.get_untracked(), strahl.get_untracked()) else { return };
+        if r.tipp.is_some() { return; }
+        e.prevent_default();
+        let _ = el.set_pointer_capture(e.pointer_id()); // Ziehen auch außerhalb der Linie
+        zug.set(wert(&e));
+    };
+
+    let bewegen = move |e: ev::PointerEvent| {
+        if e.is_primary() && zug.get_untracked().is_some() { zug.set(wert(&e)); }
+    };
+
+    let loslassen = move |e: ev::PointerEvent| {
+        if !e.is_primary() || zug.get_untracked().is_none() { return; }
+        let (Some(mut r), Some(tipp)) = (runde.get_untracked(), wert(&e)) else { return };
+        zug.set(None);
+        r.tipp = Some(tipp);
+        let verlust = r.aufgabe.verlust(tipp);
+        r.stamina = (r.stamina - verlust).max(0.0);
+
+        if r.stamina <= 0.0 {
             deaktivieren(wesen, r.idx);
             r.meldung = "Erschöpft!";
+        } else if verlust <= 20.0 {
+            wesen.update(|w| r.meldung = w[r.idx].entwickle(verlust == 0.0));
+        } else {
+            r.meldung = "Knapp daneben! Dein Wesen entwickelt sich diesmal nicht.";
         }
-
         runde.set(Some(r));
     };
 
@@ -130,9 +145,10 @@ fn App() -> impl IntoView {
                         <div style:width=format!("{}%", r.stamina)></div>
                     </div>
                     <p aria-live="polite">{r.meldung}" "<b>{zahl(&a, a.ziel)}</b></p>
-                    <div class="line" node_ref=strahl on:pointerdown=setzen>
+                    <div class="line" node_ref=strahl on:pointerdown=druecken on:pointermove=bewegen
+                        on:pointerup=loslassen on:pointercancel=move |_| zug.set(None)>
                         {a.anker.map(|v| marke("", a.pos(v), Some(zahl(&a, v)))).collect_view()}
-                        {r.tipp.map(|t| marke("guess", t, None))}
+                        {move || zug.get().or(r.tipp).map(|t| marke("guess", t, None))}
                         {r.tipp.map(|_| marke("truth", a.pos(a.ziel), None))}
                     </div>
                     {(r.tipp.is_some() && r.stamina > 0.0).then(|| view! {

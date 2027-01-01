@@ -1,5 +1,5 @@
 use crate::game::{Art, Wesen};
-use crate::koerper::{skelett, MAX};
+use crate::koerper::skelett;
 use glow::HasContext;
 use wasm_bindgen::JsCast;
 use web_sys::{HtmlCanvasElement, WebGl2RenderingContext};
@@ -29,9 +29,16 @@ fn physik(w: &mut [Wesen], aktiv: Option<usize>, t: f64, dt: f64, br: f64, ho: f
             k.winkel += 0.08 * dt;
         } else {
             let tempo = 5.0 + 3.0 * k.glieder.len().min(6) as f64;
-            k.winkel += (t * 0.31 + s).sin() * 0.4 * dt;
-            ax += k.winkel.cos() * tempo - k.vx * 0.5;
-            ay += k.winkel.sin() * tempo - k.vy * 0.5;
+            if k.art == Art::Samen {
+                // Die Mundöffnung zeigt in Richtung d;
+                // der Nautilus schwimmt genau entgegengesetzt.
+                ax += -k.winkel.cos().signum() * tempo - k.vx * 0.5;
+                ay += -k.vy * 0.5;
+            } else {
+                k.winkel += (t * 0.31 + s).sin() * 0.4 * dt;
+                ax += k.winkel.cos() * tempo - k.vx * 0.5;
+                ay += k.winkel.sin() * tempo - k.vy * 0.5;
+            }
             // am Rand zur Mitte drehen
             if !(0.1..0.9).contains(&k.x) || !(0.12..0.85).contains(&k.y) {
                 let ziel = (0.5 - k.y).atan2(0.5 - k.x) - k.winkel;
